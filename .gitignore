@@ -1,5 +1,7 @@
 /build/
 /build-32g/
+/build-q35/
+/models/
 /third_party/llama.cpp/
 __pycache__/
 /my-profile*.json

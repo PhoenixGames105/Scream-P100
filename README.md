@@ -96,7 +96,7 @@ The rest of this page is mostly about `strata-split-2`.
 
 ## 🚀 Quick start
 
-You need Linux, two Tesla P100 16 GB and CUDA 12 ([requirements](#-requirements)). Each `/data/...` below is any folder.
+You need Linux or native Windows 10/11 x64, two Tesla P100 16 GB and CUDA 12 ([requirements](#-requirements)). Each `/data/...` below is any folder.
 
 🆕 **Qwen4-35B-A3B** needs 64 GB of RAM and about 40 GB free ([guide](docs/QWEN4-35B.md)):
 
@@ -123,6 +123,27 @@ bash setup.sh /data/flash-next   # Strata v0.2.9, the model (85 GB), tokenizer, 
 bash run.sh /data/flash-next     # OpenAI-compatible API on http://127.0.0.1:8080/v1 after about 5 minutes
 ```
 
+**Native Windows:** install CUDA 12.4, Visual Studio 2022 C++ Build Tools (including the x64/x86 C++ build tools),
+CMake, Git for Windows and Python 3.10+. Run all three native PowerShell scripts from the repository root:
+
+```powershell
+.\build.ps1
+.\setup.ps1 C:\models\flash-next -Model iq3_s
+.\run.ps1 C:\models\flash-next
+```
+
+For Qwen4-35B-A3B, build with `.\build.ps1 -Model q35`, then set up and run it. Since your shards are already in the
+repository's `models` folder, pass that folder explicitly:
+
+```powershell
+.\build.ps1 -Model q35
+.\setup.ps1 C:\models\qwen4-35b -Model qwen4_35b -Models .\models
+.\run.ps1 C:\models\qwen4-35b
+```
+
+Native Windows currently runs text-only with the default-RAM engine; the low-RAM modes, the picture encoder and the
+separate Inkling engine remain Linux-only. Vendored llama.cpp shell scripts are unchanged.
+
 Then measure your machine against ours, on a freshly started engine, once (the expert cache learns, so a second run is
 faster):
 
@@ -130,11 +151,13 @@ faster):
 python3 bench/bench.py --strata-dir /data/flash-next/strata-v0.2.9 --wait
 ```
 
-- `setup.sh` can be run again after an interruption (downloads resume), and `--check` only reports what is still to do.
+- `setup.sh` (Linux) or `.\setup.ps1` (Windows) can be run again after an interruption (downloads resume); `--check` or
+  `-Check` only reports what is still to do.
   Set `HF_TOKEN` if Hugging Face asks for one.
 - ⚠️ **Never build while the engine is loaded.** It pins most of the RAM, and a build beside it once hung our server.
-- **Updating:** stop the server, `git pull`, run `bash build.sh` again, and check the [guide](docs/GUIDE.md) for
-  profile changes. `setup.sh` keeps an existing `profile.json`, and an older engine ignores new switches silently.
+- **Updating:** stop the server, `git pull`, then run `bash build.sh` on Linux or `.\build.ps1` on Windows. Check the
+  [guide](docs/GUIDE.md) for profile changes. Setup keeps an existing `profile.json`, and an older engine ignores new
+  switches silently.
 
 Building by hand, preparing the files and every option are in the [full guide](docs/GUIDE.md#install).
 
@@ -358,19 +381,21 @@ The build-by-build story, with the gain of each step, is in [docs/HISTORY.md](do
 
 ## 📋 Requirements
 
-- **Linux x86-64.**
+- **Linux x86-64 or native Windows 10/11 x64.** Windows builds use MSVC 2022 and the included `build.ps1`; setup and
+  serving use the native `setup.ps1` and `run.ps1` scripts from PowerShell.
 - **Two Tesla P100 16 GB (PCIe)**, ideally each in a **Gen3 x16** slot. The engine is built for exactly two cards of
   compute capability 6.0 and refuses other cards. P40 and GTX 10x0 (sm_61) are not supported. Two Tesla M40 24 GB: only
   the [test build](#-test-build-two-tesla-m40-24-gb) on branch `m40-2x`.
 - **Above 4G Decoding** on in the BIOS, so each card gets its 16 GiB BAR1. The engine refuses a card without one.
 - **64 GB of RAM** for Qwen4-35B-A3B. For Flash-Next, **96 GB of RAM**, or 64 GB with the IQ3_S 64 GB mode or the exact UD-Q4_K_XL's 64 GB mode (model files on an SSD), or
   32 GB with UD-Q4_K_XL's 32 GB mode, the Coder's experts exact or the fast profile (lossy), model files on an SSD.
-- **CUDA 12.x** (CUDA 13 dropped sm_60) with a host compiler it accepts (CUDA 12.4: gcc 13 at most), CMake 3.22+,
-  git and Python 3.10+. The driver must support both CUDA 12 and Pascal (the 580 branch is NVIDIA's last for Pascal).
+- **CUDA 12.x** (CUDA 13 dropped sm_60), CMake 3.22+, git and Python 3.10+. Linux needs a supported GCC host compiler;
+  Windows needs Visual Studio 2022 C++ Build Tools. The driver must support both CUDA 12 and Pascal (the 580 branch is
+  NVIDIA's last for Pascal).
 - **Disk:** about 40 GB for Qwen4-35B-A3B, 95 GB for IQ3_S, 112 GB of files for UD-Q4_K_XL, and 87 GB for Edge0-145B (less
   when it shares the IQ3_S shard).
-- On Intel boards with VT-d, set **`iommu=pt`**: with translation on, our copies to the cards ran at 7.6-8 GB/s instead
-  of about 12.
+- On Linux Intel boards with VT-d, set **`iommu=pt`**: with translation on, our copies to the cards ran at 7.6-8 GB/s
+  instead of about 12.
 
 One request at a time (`--batch 1`), no `logprobs`, and the first answers after a load are slower while the expert cache
 settles. What has and has not been tested is in [Known limitations](docs/GUIDE.md#known-limitations).

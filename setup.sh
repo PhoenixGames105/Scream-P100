@@ -65,6 +65,11 @@
 # Environment: HF_TOKEN (sent to Hugging Face if set), CUDA, HOSTCXX (as for build.sh), JOBS (encoder build, default 6).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
+IS_WINDOWS=0
+case "$(uname -s 2>/dev/null || true)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
+PYTHON=${PYTHON:-$(command -v python3 || command -v python || true)}
+PYTHON_VENV=bin/python
+if [ "$IS_WINDOWS" = 1 ]; then PYTHON_VENV=Scripts/python.exe; fi
 say() { echo "setup.sh: $*"; }
 die() { echo "setup.sh: $*" >&2; exit 1; }
 
@@ -106,6 +111,10 @@ declare -A SHA=([${IQ3_S[0]}]=4c1eb2ceb4915e1192f4f386021897bde56a97f40a0bb78bb8
 DATA=$1
 shift
 MODEL=iq3_s MODELS='' STRATA='' PICTURES=1 PICTURES_GPU=0 CPU_EXPERTS=0 PRIOR=0 RAM=96 RAM_SET=0 CODER=0 FAST=0 CHECK=0 GPU=''
+if [ "$IS_WINDOWS" = 1 ]; then
+  PICTURES=0
+  say "Windows setup: picture encoding is disabled; the engine and text API use the native Windows build"
+fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) MODEL=${2:?--model iq3_s, q4_k_xl, edge0 or qwen4_35b}
@@ -129,6 +138,8 @@ done
 [ "$RAM" != 64 ] || [ "$FAST" = 0 ] || die "--ram 64: the exact UD-Q4_K_XL only; the fast profile below 96 GB is --ram 32 (it runs on 64 GB too)"
 [ "$RAM" != 32 ] || { [ "$MODEL" = q4_k_xl ] && [ "$CODER$FAST" != 00 ]; } ||
   die "--ram 32: only with --model q4_k_xl and --coder or --fast (docs/GUIDE.md, \"32 GB of RAM\")"
+[ "$IS_WINDOWS" = 0 ] || { [ "$RAM" != 32 ] && { [ "$RAM" != 64 ] || [ "$MODEL" != q4_k_xl ]; }; } ||
+  die "the low-RAM engine (build.sh --32g) is Linux-only; use the default RAM mode on Windows"
 [ "$CODER" = 0 ] || [ "$MODEL" != edge0 ] || die "--coder: not with --model edge0 (the Coder's list names Flash-Next's experts, not Edge0's)"
 [ "$PICTURES_GPU" = 0 ] || [ "$PICTURES" = 1 ] || die "--pictures-gpu: not with --no-pictures"
 [ "$CPU_EXPERTS" = 0 ] || { [ "$MODEL" = q4_k_xl ] && [ "$RAM" = 96 ]; } ||
@@ -148,10 +159,12 @@ STRATA=$(abspath "${STRATA:-$DATA/strata-v0.2.9}")
 PREP=$DATA/prep
 EXE=$HERE/build/split/strata-split-2
 BUILD_CMD="bash build.sh"
+if [ "$IS_WINDOWS" = 1 ]; then EXE=$EXE.exe; BUILD_CMD=".\build.ps1"; fi
 if [ "$RAM" = 32 ] || { [ "$RAM" = 64 ] && [ "$MODEL" = q4_k_xl ]; }; then   # the low-RAM engine
   EXE=$HERE/build-32g/split/strata-split-2; BUILD_CMD="bash build.sh --32g"
 elif [ "$MODEL" = qwen4_35b ]; then   # Qwen4-35B-A3B's geometry is compiled in: its own build
   EXE=$HERE/build-q35/split/strata-split-2; BUILD_CMD="MODEL=q35 bash build.sh"
+  if [ "$IS_WINDOWS" = 1 ]; then EXE=$EXE.exe; BUILD_CMD=".\build.ps1 -Model q35"; fi
 fi
 GG=$HERE/third_party/llama.cpp
 declare -A URL=([$MMPROJ]=$ISTA/$MMPROJ)
@@ -177,8 +190,9 @@ gb() { awk -v b="$1" 'BEGIN {printf "%.1f GB", b / 1e9}'; }
 # ------------------------------------------------------------------ checks
 [ -x "$EXE" ] || die "no $EXE: run '$BUILD_CMD' first"
 [ -d "$GG/gguf-py/gguf" ] || die "no $GG/gguf-py: run 'bash build.sh' first (it fetches llama.cpp)"
-for t in git curl sha256sum python3; do command -v $t >/dev/null || die "$t is needed"; done
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || die "Python 3.10 or newer is needed"
+for t in git curl sha256sum; do command -v $t >/dev/null || die "$t is needed"; done
+[ -n "$PYTHON" ] || die "Python 3.10 or newer is needed"
+"$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || die "Python 3.10 or newer is needed"
 if grep -qs '^STRATA_SPLIT_PF_JOB:[A-Z]*=64$' "$HERE/build/CMakeCache.txt"; then
   say "note: this engine was built with prompt-path jobs of 64 rows; one built with the current 'bash build.sh' (96 rows) reads long prompts faster (README, \"Build\")"
 fi
@@ -220,7 +234,11 @@ elif command -v nvidia-smi >/dev/null; then
 else
   say "WARNING: no nvidia-smi; the profile names cards 0,1"
 fi
-mem_gib=$(awk '/^MemTotal:/ {print int($2 / 1048576)}' /proc/meminfo)
+if [ "$IS_WINDOWS" = 1 ]; then
+  mem_gib=$(powershell.exe -NoProfile -Command '[math]::Floor((Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 1048576)' | tr -d '\r')
+else
+  mem_gib=$(awk '/^MemTotal:/ {print int($2 / 1048576)}' /proc/meminfo)
+fi
 if [ "$MODEL" = qwen4_35b ] && [ "$mem_gib" -lt 60 ]; then
   say "WARNING: $mem_gib GiB of RAM; Qwen4-35B-A3B's profile needs 64 GB (about 40 GiB once loaded)"
 elif [ "$MODEL" = qwen4_35b ]; then
@@ -270,8 +288,12 @@ else
     git clone -q --depth 1 --branch "$STRATA_TAG" "$STRATA_REPO" "$STRATA"
   fi
   say "Strata's Python environment"
-  python3 -m venv "$STRATA/.venv"
-  "$STRATA/.venv/bin/pip" install -q -r "$STRATA/requirements.txt"
+  "$PYTHON" -m venv "$STRATA/.venv"
+  if [ "$IS_WINDOWS" = 1 ]; then
+    "$STRATA/.venv/$PYTHON_VENV" -m pip install -q -r "$STRATA/requirements.txt"
+  else
+    "$STRATA/.venv/bin/pip" install -q -r "$STRATA/requirements.txt"
+  fi
   touch "$STRATA/.venv/.setup-ok"
 fi
 if strata_ok; then
@@ -286,7 +308,7 @@ if [ "$MODEL" = qwen4_35b ]; then
   elif [ "$CHECK" = 1 ]; then
     todo "teach Strata's server Qwen4's template (engine-q35/serve_qwen4.py)"
   else
-    python3 "$HERE/engine-q35/serve_qwen4.py" "$STRATA"
+    "$PYTHON" "$HERE/engine-q35/serve_qwen4.py" "$STRATA"
   fi
 fi
 
@@ -331,7 +353,9 @@ for f in "${NEEDED[@]}"; do
 done
 
 # ------------------------------------------------------------------ the tokenizer folder and the MTP draft layer
-run_tool() { (cd "$STRATA" && STRATA_GGUF_PY="$GG/gguf-py" .venv/bin/python "$@"); }
+native_path() { if [ "$IS_WINDOWS" = 1 ]; then cygpath -m "$1"; else echo "$1"; fi; }
+GGUF_PYTHON_PATH=$(native_path "$GG/gguf-py")
+run_tool() { (cd "$STRATA" && STRATA_GGUF_PY="$GGUF_PYTHON_PATH" ".venv/$PYTHON_VENV" "$@"); }
 if [ -f "$PREP/tokenizer/vocab.json" ] && [ -f "$PREP/tokenizer/chat_template.jinja" ]; then
   ok "tokenizer at $PREP/tokenizer"
 elif [ "$CHECK" = 1 ]; then
@@ -378,7 +402,7 @@ else
     run_tool tools/mtp_fetch.py inventory --out "$PREP/mtp-bf16"
     run_tool tools/mtp_fetch.py fetch --out "$PREP/mtp-bf16" --only mlp.experts
   fi
-  (cd "$STRATA" && .venv/bin/python "$HERE/scripts/mtp_q4.py" "$PREP/mtp-bf16" "$PREP/mtp-rt/experts-q4_0.bin")
+  (cd "$STRATA" && ".venv/$PYTHON_VENV" "$HERE/scripts/mtp_q4.py" "$PREP/mtp-bf16" "$PREP/mtp-rt/experts-q4_0.bin")
   say "$PREP/mtp-bf16 and $PREP/mtp-q2_0.gguf (6 GB) can be deleted now"
 fi
 
@@ -408,7 +432,7 @@ fi
 CFG=$DATA/profile.json
 if [ -f "$CFG" ]; then
   ok "run config $CFG (kept; delete it to write it again)"
-  had=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("gpu", ""))' "$CFG" 2>/dev/null || true)
+  had=$("$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1])).get("gpu", ""))' "$CFG" 2>/dev/null || true)
   [ -z "$GPU" ] || [ "$GPU" = "$had" ] || say "WARNING: the kept run config names cards $had, not $GPU (--gpu); set \"gpu\" in it or delete it"
 elif [ "$CHECK" = 1 ]; then
   todo "the run config $CFG"
@@ -423,7 +447,7 @@ else
   [ "$FAST" = 1 ] && coder+=(--fast)
   mtp=$PREP/mtp-rt
   [ "$NEXTN" = 1 ] && mtp=nextn
-  python3 "$HERE/profile/fill_profile.py" --models "$MODELS" --mtp "$mtp" --tokenizer "$PREP/tokenizer" \
+  "$PYTHON" "$HERE/profile/fill_profile.py" --models "$MODELS" --mtp "$mtp" --tokenizer "$PREP/tokenizer" \
     ${vis[@]+"${vis[@]}"} ${coder[@]+"${coder[@]}"} --logs "$DATA/logs" --model "$MODEL" --route-prior "$PRIOR" --ram "$RAM" \
     --gpu "$GPU_LIST" --exe "$EXE" --out "$CFG"
 fi

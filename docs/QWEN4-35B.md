@@ -83,6 +83,9 @@ bash setup.sh /data/qwen4-35b --model qwen4_35b  # Strata v0.2.9, the model (36 
 bash run.sh /data/qwen4-35b                      # OpenAI-compatible API on http://127.0.0.1:8080/v1, loaded in about a minute
 ```
 
+- **Native Windows:** from PowerShell, after building with `.\build.ps1 -Model q35`, use
+  `.\setup.ps1 C:\data\qwen4-35b -Model qwen4_35b -Models .\models` and `.\run.ps1 C:\data\qwen4-35b`. The
+  `-Models .\models` argument uses the two shards already in the repository's `models` folder. This is text-only.
 - `build.sh` without `MODEL` still builds the Flash-Next engine into `build/`. The two builds sit side by side.
 - `setup.sh --model qwen4_35b` downloads the two shards from `unsloth/Qwen4-35B-A3B-GGUF` (pinned revision
   `85a51187`) and checks them against SHA-256. It also:

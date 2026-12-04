@@ -9,6 +9,8 @@ die() { echo "run.sh: $*" >&2; exit 1; }
 [ $# -ge 1 ] && [ "${1#-}" = "$1" ] || die "usage: bash run.sh DATA [--port 8080] [--host 127.0.0.1] [--config FILE] [--strata DIR]"
 DATA=$1
 shift
+IS_WINDOWS=0
+case "$(uname -s 2>/dev/null || true)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
 PORT=8080 HOST=127.0.0.1 CFG='' STRATA=''
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -23,16 +25,20 @@ abspath() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
 DATA=$(abspath "$DATA")
 CFG=$(abspath "${CFG:-$DATA/profile.json}")
 STRATA=$(abspath "${STRATA:-$DATA/strata-v0.2.9}")
-PY=$STRATA/.venv/bin/python
+if [ "$IS_WINDOWS" = 1 ]; then PY=$STRATA/.venv/Scripts/python.exe; else PY=$STRATA/.venv/bin/python; fi
 [ -f "$CFG" ] || die "no $CFG: run setup.sh first"
 [ -x "$PY" ] && [ -f "$STRATA/serve/server.py" ] || die "no Strata server with its .venv in $STRATA: run setup.sh first"
 
 # what would stop the load, said before the 5 minutes rather than after
 EXE=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["exe"])' "$CFG")
 [ -x "$EXE" ] || die "the engine $EXE (\"exe\" in $CFG) is missing"
-missing=$(ldd "$EXE" | grep "not found" || true)
-[ -z "$missing" ] || die "the engine cannot find: $missing; set LD_LIBRARY_PATH to the CUDA 12 libraries it was built with"
-avail=$(awk '/^MemAvailable:/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null || true)
+if [ "$IS_WINDOWS" = 0 ]; then
+  missing=$(ldd "$EXE" | grep "not found" || true)
+  [ -z "$missing" ] || die "the engine cannot find: $missing; set LD_LIBRARY_PATH to the CUDA 12 libraries it was built with"
+  avail=$(awk '/^MemAvailable:/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null || true)
+else
+  avail=''
+fi
 kind=$("$PY" -c 'import json, sys; c = json.load(open(sys.argv[1])); m = c.get("model_name", ""); print("qwen4" if c.get("family") == "qwen4" else "q4" if "q4_k_xl" in m else "edge0" if "edge0" in m else c["env"].get("FNX_PLE_RAM", "1"))' "$CFG")
 # what the engine holds once loaded: Qwen4-35B-A3B, UD-Q4_K_XL, Edge0, the 64 GB mode (fill_profile.py --ram 64) or the default
 case $kind in qwen4) holds=40 ;; q4) holds=70 ;; edge0) holds=80 ;; 0) holds=46 ;; *) holds=85 ;; esac

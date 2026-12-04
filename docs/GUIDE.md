@@ -902,7 +902,10 @@ test chain (see "Our rounds"), round `n17e2` of the same morning: that engine, a
 
 ## Requirements
 
-- **Linux, x86-64.**
+- **Linux x86-64 or native Windows 10/11 x64.** The Windows build uses MSVC 2022 and `build.ps1`; setup and serving use
+  the native `setup.ps1` and `run.ps1` scripts from PowerShell. Windows currently supports text-only inference with the
+  default-RAM Strata engine; low-RAM builds, NUMA placement, the optional picture encoder and the separate Inkling
+  engine are Linux-only.
 - **Two Tesla P100 16 GB (PCIe).** The engine is built for exactly two cards of compute capability 6.0 and refuses
   others. It never uses peer-to-peer access or NVLink: the cards exchange their sums through pinned host memory.
 - **PCIe Gen3 x16 for each card.** Experts that are not in VRAM are copied from RAM while it runs (see "Other machines").
@@ -916,16 +919,16 @@ test chain (see "Our rounds"), round `n17e2` of the same morning: that engine, a
 - **Disk:** 83.6 GB for the IQ3_S shards (UD-Q4_K_XL: 111.3 GB; Edge0-145B: 57.3 GB plus the IQ3_S's 28.8 GB second shard), 0.9 GB for the picture projector, 0.8 GB for the MTP
   draft layer (another 6 GB while you prepare it). The IQ3_S load reads 48 GB from disk: about 100 s of the 5 minutes
   on ours (0.5 GB/s).
-- **CUDA 12.x** (CUDA 13 dropped sm_60) with a host compiler it accepts (CUDA 12.4: gcc 13 at most), CMake 3.22 or newer,
-  git, and a driver that supports both CUDA 12 and Pascal.
+- **CUDA 12.x** (CUDA 13 dropped sm_60), CMake 3.22 or newer, git, and a driver that supports both CUDA 12 and Pascal.
+  Linux needs a CUDA-supported GCC host compiler; Windows needs Visual Studio 2022 C++ Build Tools.
 - **Python 3.10 or newer** for Strata's server and tools.
 - **`iommu=pt`** (or the IOMMU off) on Intel boards with VT-d: with translation on, our host-to-card copies ran at
   7.6-8 GB/s instead of about 12.
 
 ## Install
 
-Three commands, after the requirements above. `/data/flash-next` is any folder with about 95 GB free; everything but the
-engine goes there.
+On Linux, three commands after the requirements above. `/data/flash-next` is any folder with about 95 GB free; everything
+but the engine goes there.
 
 ```bash
 git clone https://github.com/Megla123/Scream-P100.git && cd Scream-P100
@@ -933,6 +936,20 @@ bash build.sh                          # the engine: build/split/strata-split-2,
 bash setup.sh /data/flash-next         # Strata v0.2.9, the model (85 GB download), tokenizer, MTP layer, pictures, run config
 bash run.sh /data/flash-next           # the server on http://127.0.0.1:8080/v1, loaded after about 5 minutes
 ```
+
+On native Windows, run all three scripts from PowerShell; `build.ps1` locates Visual Studio 2022 and initializes its x64
+compiler environment automatically:
+
+```powershell
+.\build.ps1
+.\setup.ps1 C:\models\flash-next -Model iq3_s
+.\run.ps1 C:\models\flash-next
+```
+
+For Qwen4-35B-A3B use `.\build.ps1 -Model q35`, followed by
+`.\setup.ps1 C:\models\qwen4-35b -Model qwen4_35b -Models .\models` and
+`.\run.ps1 C:\models\qwen4-35b`. The native Windows path currently omits picture encoding, Linux NUMA placement, and
+the 32 GB / 64 GB low-RAM engine.
 
 - `bash setup.sh /data/flash-next --ram 64` writes the 64 GB mode's profile; `bash setup.sh /data/flash-next-q4 --model q4_k_xl`
   downloads and sets up Unsloth's UD-Q4_K_XL instead of the IQ3_S file (112 GB), `bash setup.sh /data/edge0 --model edge0`
@@ -965,6 +982,9 @@ PREP=$DATA/prep                        # the files made from them (tokenizer, MT
 cd "$P100" && bash build.sh            # nvcc from PATH; or: CUDA=/usr/local/cuda-12.4 JOBS=8 bash build.sh
 cd "$P100" && PF_JOB=64 bash build.sh  # the default until 17 Nov 2026: prompt-path jobs of 64 rows (the same bits, long prompts read slower)
 ```
+
+On Windows, run `.\build.ps1` from PowerShell. It locates Visual Studio 2022 and initializes its x64 compiler environment
+if needed. `-Model q35` builds Qwen4-35B-A3B and `-PfJob 64` selects the earlier prompt-job size.
 
 `build.sh`:
 
