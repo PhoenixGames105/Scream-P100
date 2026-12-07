@@ -3,6 +3,7 @@ param(
     [string]$Model = "fnx",
     [string]$BuildDir,
     [string]$LlamaDir,
+    [string]$StrataDir,
     [ValidateSet(64, 96)]
     [int]$PfJob = 96,
     [int]$Jobs = 8
@@ -74,6 +75,8 @@ if ($LASTEXITCODE -ne 0 -or ($nvccInfo -join "`n") -notmatch "release 12\.") {
 $cudaRoot = Split-Path -Parent (Split-Path -Parent $nvcc)
 $llama = if ($LlamaDir) { $LlamaDir } else { Join-Path $root "third_party\llama.cpp" }
 $llama = [IO.Path]::GetFullPath($llama)
+$strata = if ($StrataDir) { $StrataDir } else { Join-Path $root "third_party\Strata-v0.2.28" }
+$strata = [IO.Path]::GetFullPath($strata)
 $build = if ($BuildDir) { $BuildDir } elseif ($Model -eq "q35") {
     Join-Path $root "build-q35"
 } else {
@@ -91,6 +94,24 @@ if (-not (Test-Path (Join-Path $llama ".git"))) {
 $actualCommit = (& $git.Source -C $llama rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $actualCommit -ne $commit) {
     throw "$llama must be at the pinned llama.cpp commit $commit (found $actualCommit)."
+}
+$strataRepo = "https://github.com/Niko1221/Strata.git"
+$strataCommit = "e654c31512de7dce66cd767c210ffb28d8e26fb9"
+# The release tag resolves to this commit. Keep the checkout pinned to the vision-enabled server.
+if (-not (Test-Path (Join-Path $strata ".git"))) {
+    if (Test-Path $strata) {
+        $existing = Get-ChildItem -LiteralPath $strata -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($existing) { throw "$strata exists and is not an empty Strata checkout." }
+    }
+    New-Item -ItemType Directory -Force -Path $strata | Out-Null
+    Invoke-Checked $git.Source @("-C", $strata, "init", "-q")
+    Invoke-Checked $git.Source @("-C", $strata, "remote", "add", "origin", $strataRepo)
+    Invoke-Checked $git.Source @("-C", $strata, "fetch", "-q", "--depth", "1", "origin", "v0.2.28")
+    Invoke-Checked $git.Source @("-C", $strata, "-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD")
+}
+$actualStrataCommit = (& $git.Source -C $strata rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $actualStrataCommit -ne $strataCommit) {
+    throw "$strata must be at Strata v0.2.28 commit $strataCommit (found $actualStrataCommit)."
 }
 $ggmlChanges = & $git.Source -C $llama status --porcelain -- ggml
 if ($LASTEXITCODE -ne 0 -or $ggmlChanges) {
@@ -132,6 +153,24 @@ Invoke-Checked $cmake.Source @(
     "-DCUDAToolkit_ROOT=$cudaRoot"
 )
 Invoke-Checked $cmake.Source @("--build", $build, "--config", "Release", "--target", "strata-split-2", "--parallel", "$Jobs")
+
+$visionSource = Join-Path $strata "terminal\tools\vision"
+$visionBuild = Join-Path $strata "build-vision"
+Invoke-Checked $cmake.Source @(
+    "-S", $visionSource, "-B", $visionBuild, "-DCMAKE_BUILD_TYPE=Release",
+    "-DSTRATA_VISION_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=60", "-DSTRATA_PORTABLE=OFF",
+    "-DCUDAToolkit_ROOT=$cudaRoot"
+)
+Invoke-Checked $cmake.Source @("--build", $visionBuild, "--config", "Release", "--target", "strata-vision", "--parallel", "$Jobs")
+$visionExe = Join-Path $visionBuild "bin\strata-vision.exe"
+$visionReleaseExe = Join-Path $visionBuild "bin\Release\strata-vision.exe"
+if (-not (Test-Path $visionExe) -and (Test-Path $visionReleaseExe)) {
+    Copy-Item -LiteralPath $visionReleaseExe -Destination $visionExe -Force
+}
+if (-not (Test-Path $visionExe)) {
+    throw "Build finished without producing $visionExe"
+}
+Write-Host "Built $visionExe"
 
 $exe = Join-Path $build "split\strata-split-2.exe"
 if (-not (Test-Path $exe)) {

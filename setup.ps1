@@ -22,13 +22,14 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dataPath = [IO.Path]::GetFullPath($Data)
 $modelsPath = if ($Models) { [IO.Path]::GetFullPath($Models) } else { Join-Path $dataPath "models" }
-$strataPath = if ($Strata) { [IO.Path]::GetFullPath($Strata) } else { Join-Path $dataPath "strata-v0.2.9" }
+$strataPath = if ($Strata) { [IO.Path]::GetFullPath($Strata) } else { Join-Path $dataPath "strata-v0.2.28" }
+$strataTerminalPath = Join-Path $strataPath "terminal"
 $prepPath = Join-Path $dataPath "prep"
 $profilePath = Join-Path $dataPath "profile.json"
 $llamaPath = Join-Path $root "third_party\llama.cpp"
 $strataRepo = "https://github.com/Niko1221/Strata.git"
-$strataTag = "v0.2.9"
-$strataCommit = "c62d5e3a15b40ea51c96aae9e8d36928965f53ab"
+$strataTag = "v0.2.28"
+$strataCommit = "e654c31512de7dce66cd767c210ffb28d8e26fb9"
 $hfToken = $env:HF_TOKEN
 $python = (Get-Command python.exe, python -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 $git = (Get-Command git.exe, git -ErrorAction SilentlyContinue | Select-Object -First 1).Source
@@ -49,7 +50,8 @@ $modelDefinitions = @{
     )
     qwen4_35b = @(
         @{ Name = "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"; Size = 24719106144L; Sha = "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8"; Url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" },
-        @{ Name = "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"; Size = 11520258240L; Sha = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"; Url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf" }
+        @{ Name = "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"; Size = 11520258240L; Sha = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"; Url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf" },
+        @{ Name = "mmproj-BF16.gguf"; Size = 902822144L; Sha = "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"; Url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/mmproj-BF16.gguf" }
     )
 }
 
@@ -109,7 +111,7 @@ function Invoke-StrataTool([string[]]$Arguments) {
     $oldGgufPath = $env:STRATA_GGUF_PY
     $env:STRATA_GGUF_PY = Join-Path $llamaPath "gguf-py"
     try {
-        Invoke-Checked $venvPython $Arguments $strataPath
+        Invoke-Checked $venvPython $Arguments $strataTerminalPath
     } finally {
         $env:STRATA_GGUF_PY = $oldGgufPath
     }
@@ -191,7 +193,7 @@ function Ensure-Strata {
         Write-Info "creating Strata's Python environment"
         Invoke-Checked $python @("-m", "venv", (Join-Path $strataPath ".venv"))
         $venvPython = Join-Path $strataPath ".venv\Scripts\python.exe"
-        Invoke-Checked $venvPython @("-m", "pip", "install", "-q", "-r", (Join-Path $strataPath "requirements.txt"))
+        Invoke-Checked $venvPython @("-m", "pip", "install", "-q", "-r", (Join-Path $strataTerminalPath "requirements.txt"))
         New-Item -ItemType File -Force -Path (Join-Path $strataPath ".venv\.setup-ok") | Out-Null
     }
 
@@ -203,8 +205,9 @@ function Ensure-Strata {
     }
 
     if ($Model -eq "qwen4_35b") {
-        $frontend = Join-Path $strataPath "serve\frontend.py"
-        $knowsQwen4 = (Test-Path $frontend) -and (Select-String -LiteralPath $frontend -SimpleMatch -Quiet -Pattern "EFFORT_QWEN4")
+        $dialect = Join-Path $strataTerminalPath "serve\qwen4_dialect.py"
+        $kind = Join-Path $strataTerminalPath "serve\qwen4_kind.py"
+        $knowsQwen4 = (Test-Path $dialect) -and (Test-Path $kind)
         if ($knowsQwen4) {
             Write-Info "ok: Strata's server knows Qwen4"
         } elseif ($Check) {
@@ -216,7 +219,7 @@ function Ensure-Strata {
     return $true
 }
 
-if ($PicturesGpu) { throw "The native Windows setup is text-only; -PicturesGpu is not supported." }
+if ($PicturesGpu -and $Model -ne "qwen4_35b") { throw "-PicturesGpu is supported with Qwen4 vision only." }
 if ($Ram -ne 96) {
     throw "The low-RAM engine is Linux-only. Native Windows setup supports the default 96 GB engine only."
 }
@@ -226,11 +229,9 @@ if ($CpuExperts -and ($Model -ne "q4_k_xl" -or $Ram -ne 96)) { throw "-CpuExpert
 if ($Fast -and $Model -ne "q4_k_xl") { throw "-Fast is supported with q4_k_xl only." }
 if ($Fast -and $RoutePrior -ne 0) { throw "-Fast sets FNX_ROUTE_PRIOR=1.0; do not also set -RoutePrior." }
 if ($RoutePrior -lt 0 -or $RoutePrior -gt 1) { throw "-RoutePrior must be between 0 and 1." }
-if ($Model -eq "qwen4_35b" -and ($PSBoundParameters.ContainsKey("Ram") -or $PicturesGpu -or $CpuExperts -or $Coder -or $Fast -or $RoutePrior -ne 0)) {
+if ($Model -eq "qwen4_35b" -and ($PSBoundParameters.ContainsKey("Ram") -or $CpuExperts -or $Coder -or $Fast -or $RoutePrior -ne 0)) {
     throw "Qwen4 has one supported profile; do not override RAM, pictures, CPU experts, routing, coder, or fast settings."
 }
-if ($Model -eq "qwen4_35b") { $NoPictures = $true }
-
 if (-not $python) { throw "Python 3.10 or newer is required." }
 if (-not $git) { throw "Git for Windows is required." }
 if (-not $curl) { throw "curl.exe is required for resumable model downloads." }
@@ -259,11 +260,11 @@ if (Test-Path $cacheFile) {
 $modelFiles = switch ($Model) {
     "iq3_s" { @($modelDefinitions.iq3_s) }
     "q4_k_xl" { @($modelDefinitions.q4_k_xl) }
-    "qwen4_35b" { @($modelDefinitions.qwen4_35b) }
+    "qwen4_35b" { if ($NoPictures) { @($modelDefinitions.qwen4_35b[0,1]) } else { @($modelDefinitions.qwen4_35b) } }
     "edge0" { @($edgeFiles) + @($modelDefinitions.iq3_s[1]) }
 }
 $requiredFiles = @($modelFiles)
-Write-Info "Windows setup: picture encoding is disabled."
+Write-Info $(if ($Model -eq "qwen4_35b" -and -not $NoPictures) { "Windows setup: Qwen4 vision is enabled." } else { "Windows setup: picture encoding is disabled." })
 
 $gpuList = Get-P100Selection
 $memoryGiB = Get-MemoryGiB
@@ -380,6 +381,16 @@ if ($Model -eq "qwen4_35b") {
 }
 
 if (Test-Path $profilePath) {
+    if (-not $Check -and $Model -eq "qwen4_35b" -and -not $NoPictures) {
+        $existingProfile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+        $missingVision = -not $existingProfile.vision -or -not ("--vision" -in @($existingProfile.args))
+        if ($missingVision) {
+            Remove-Item -LiteralPath $profilePath -Force
+            Write-Info "old text-only run config; regenerating it with Qwen4 vision"
+        }
+    }
+}
+if (Test-Path $profilePath) {
     Write-Info "ok: run config $profilePath (kept; remove it to regenerate)"
 } elseif ($Check) {
     Write-Todo "run config $profilePath"
@@ -403,6 +414,14 @@ if (Test-Path $profilePath) {
     if ($Coder) { $profileArgs += "--coder" }
     if ($Fast) { $profileArgs += "--fast" }
     if ($CpuExperts) { $profileArgs += "--cpu-experts" }
+    if ($Model -eq "qwen4_35b" -and -not $NoPictures) {
+        $visionExe = Join-Path $root "third_party\Strata-v0.2.28\build-vision\bin\strata-vision.exe"
+        if (-not (Test-Path $visionExe)) {
+            throw "No $visionExe; run .\build.ps1 -Model q35 to build the latest Strata vision encoder."
+        }
+        $profileArgs += @("--vision-exe", $visionExe)
+        if ($PicturesGpu) { $profileArgs += "--pictures-gpu" }
+    }
     Invoke-Checked $python $profileArgs $root
 }
 

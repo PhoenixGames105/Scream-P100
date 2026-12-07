@@ -73,9 +73,9 @@ MODELS = {
     "edge0": ("flash-next-edge0-512k.template.json",
               ["model-skeleton.gguf", "experts.bin", "latent_dense_q8.bin", "labels.bin"]),
     # Qwen4-35B-A3B (docs/QWEN4-35B.md): its own engine build (MODEL=q35 bash build.sh, build-q35/), its draft layer inside the GGUF
-    # (--mtp nextn), no pictures yet
+    # (--mtp nextn), and the optional mmproj-BF16.gguf picture reader
     "qwen4_35b": ("qwen4-35b-q4_k_xl-768k.template.json",
-                  [f"Qwen4-35B-A3B-UD-Q4_K_XL-0000{i}-of-00002.gguf" for i in (1, 2)]),
+                  [f"Qwen4-35B-A3B-UD-Q4_K_XL-0000{i}-of-00002.gguf" for i in (1, 2)] + ["mmproj-BF16.gguf"]),
 }
 
 
@@ -138,10 +138,9 @@ def main():
         sys.exit("--gpu: two different card numbers, e.g. 0,1")
     template, files = MODELS[a.model]
     if a.model == "qwen4_35b":
-        # measured with the 96 GB mode, both cards' experts in VRAM, no CPU path, no pictures (docs/QWEN4-35B.md)
-        if low or a.ram != "96" or a.cpu_experts or a.coder or a.fast or a.pictures_gpu or float(a.route_prior) != 0:
-            sys.exit("--model qwen4_35b: the default mode only (no --ram, --cpu-experts, --coder, --fast, --pictures-gpu, --route-prior)")
-        a.vision_exe = None
+        # measured with the 96 GB mode, both cards' experts in VRAM, no CPU-expert or routing override
+        if low or a.ram != "96" or a.cpu_experts or a.coder or a.fast or float(a.route_prior) != 0:
+            sys.exit("--model qwen4_35b: the default mode only (no --ram, --cpu-experts, --coder, --fast, --route-prior)")
     if not a.exe:   # the low-RAM modes have an engine of their own (build.sh --32g); Qwen4-35B-A3B its own (MODEL=q35)
         a.exe = str(RELEASE / ("build-32g" if low else "build-q35" if a.model == "qwen4_35b" else "build") / "split" / "strata-split-2")
     values = {"{{RELEASE}}": str(RELEASE), "{{EXE}}": str(Path(a.exe).resolve()),
@@ -168,6 +167,14 @@ def main():
         cfg.pop("vision", None)
         if "--vision" in cfg["args"]:
             cfg["args"].remove("--vision")
+    elif a.model == "qwen4_35b":
+        cfg["args"].append("--vision")
+        cfg["vision"] = {
+            "exe": str(Path(a.vision_exe).resolve()),
+            "mmproj": str((Path(a.models).resolve() / "mmproj-BF16.gguf")),
+            "model": str(Path(cfg["args"][cfg["args"].index("--native") + 1]).resolve()),
+            "gpu": False,
+        }
     if a.pictures_gpu:
         if not a.vision_exe:
             sys.exit("--pictures-gpu needs --vision-exe")
@@ -242,7 +249,8 @@ def main():
         cfg["env"].pop("FNX_DRAFT_STOP_ISO", None)
 
     native =Path(cfg["args"][cfg["args"].index("--native") + 1])
-    need = [str(native.with_name(f)) for f in files] + [
+    profile_files = files if "vision" in cfg else [f for f in files if f != "mmproj-BF16.gguf"]
+    need = [str(native.with_name(f)) for f in profile_files] + [
             cfg["args"][cfg["args"].index("--draft-vocab") + 1],
             cfg["env"]["FNX_EXPERT_PROFILE"], cfg["tokenizer"] + "/vocab.json", cfg["tokenizer"] + "/chat_template.jinja",
             cfg["exe"]]

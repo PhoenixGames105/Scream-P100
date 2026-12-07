@@ -3,6 +3,7 @@
 /build-q35/
 /models/
 /third_party/llama.cpp/
+/third_party/Strata-v0.2.28/
 __pycache__/
 /my-profile*.json
 /results*.json

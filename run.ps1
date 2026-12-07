@@ -12,9 +12,10 @@ param(
 $ErrorActionPreference = "Stop"
 $dataPath = [IO.Path]::GetFullPath($Data)
 $configPath = if ($Config) { [IO.Path]::GetFullPath($Config) } else { Join-Path $dataPath "profile.json" }
-$strataPath = if ($Strata) { [IO.Path]::GetFullPath($Strata) } else { Join-Path $dataPath "strata-v0.2.9" }
+$strataPath = if ($Strata) { [IO.Path]::GetFullPath($Strata) } else { Join-Path $dataPath "strata-v0.2.28" }
 $python = Join-Path $strataPath ".venv\Scripts\python.exe"
-$server = Join-Path $strataPath "serve\server.py"
+$terminalPath = Join-Path $strataPath "terminal"
+$server = Join-Path $terminalPath "serve\server.py"
 
 function Write-Info([string]$Message) { Write-Host "run.ps1: $Message" }
 
@@ -81,7 +82,7 @@ if ($nvsmi -and $configObject.gpu) {
 }
 
 Write-Info "Strata server: http://${HostName}:$Port using $configPath (model load takes about a minute for Qwen4)."
-Push-Location $strataPath
+Push-Location $terminalPath
 $previousErrorActionPreference = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 try {
